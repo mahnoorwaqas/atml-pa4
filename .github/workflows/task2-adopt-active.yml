@@ -1,0 +1,106 @@
+name: Adopt manual Task 2A full and Task 2B dense smoke
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/task2-adopt-active.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  adopt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        include:
+          - stage: full-attention
+            kernel: atml-t2-a-dense-4-mixed-6304-f-46191113562-1
+            subfolder: attention
+          - stage: dense-mqar-smoke
+            kernel: atml-t2-b-dense-16-mixed-6304-s-46191113608-1
+            subfolder: mqar
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      OWNER: mahnoorwaqas21
+      STAGE: ${{ matrix.stage }}
+      KERNEL: ${{ matrix.kernel }}
+      SUBFOLDER: ${{ matrix.subfolder }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - name: Install clients (no GPU required on GitHub)
+        run: python -m pip install kaggle six "huggingface_hub==0.36.2"
+      - name: Follow existing manual execution without pushing or resubmitting
+        shell: bash
+        run: |
+          set -euo pipefail
+          kernel="$OWNER/$KERNEL"
+          echo "ADOPT EXISTING: https://www.kaggle.com/code/$kernel"
+          for ((i=0;i<325;i++)); do
+            state="$(kaggle kernels status "$kernel" 2>&1 || true)"
+            echo "$state"
+            upper="${state^^}"
+            if [[ "$upper" == *"COMPLETE"* ]]; then exit 0; fi
+            if [[ "$upper" == *"ERROR"* || "$upper" == *"FAILED"* || "$upper" == *"CANCEL"* || "$upper" == *"NOT FOUND"* || "$upper" == *"PERMISSION"* || "$upper" == *"CANNOT ACCESS"* ]]; then exit 1; fi
+            sleep 60
+          done
+          echo "Manual Task 2 job exceeded monitoring horizon" >&2
+          exit 1
+      - name: Download executed outputs from existing notebook
+        run: |
+          mkdir -p adopted
+          kaggle kernels output "$OWNER/$KERNEL" -p adopted
+      - name: Validate genuine Task 2 results and archive privately
+        run: |
+          python - <<'PY'
+          import json,os,pathlib
+          from huggingface_hub import HfApi
+          root=pathlib.Path('adopted/task2_results')
+          sub=root/os.environ['SUBFOLDER']
+          status=json.loads((sub/'completed.json').read_text())
+          manifest=json.loads((root/'run_manifest.json').read_text())
+          assert status['finished'] and manifest['finished']
+          if os.environ['STAGE']=='full-attention':
+              assert manifest['part']=='a' and not manifest['config']['smoke']
+              assert not status['smoke'] and status['rows']==31
+              assert status['causal_future_max_error']<1e-5
+              records=[json.loads(l) for l in (sub/'operators.jsonl').read_text().splitlines() if l.strip()]
+              assert len(records)==31
+              assert any(x['operator']=='sdpa' and x['length']==8192 for x in records)
+              archive='task2/attention/manual-adopted-46191113562'
+          else:
+              assert manifest['part']=='b' and manifest['config']['smoke']
+              assert manifest['config']['architecture']=='dense'
+              assert status['smoke'] and status['updates']==3 and status['params']>0
+              assert (sub/'final_checkpoint.pt').exists()
+              assert (sub/'learning_curve.jsonl').exists()
+              archive='task2/smokes/dense/manual-adopted-46191113608'
+          adoption={'stage':os.environ['STAGE'],'kernel':'mahnoorwaqas21/'+os.environ['KERNEL'],
+              'completed':status,'source_run_manifest':manifest,
+              'reuse_only':True,'no_new_gpu_execution':True}
+          pathlib.Path('adopted/manual_adoption.json').write_text(json.dumps(adoption,indent=2)+'\n')
+          api=HfApi(token=os.environ['HF_TOKEN'])
+          repo='mahnoorwaqas/atml-pa4-results'
+          assert api.repo_info(repo,repo_type='dataset').private
+          api.upload_folder(repo_id=repo,repo_type='dataset',folder_path=str(sub),path_in_repo=archive)
+          api.upload_file(repo_id=repo,repo_type='dataset',
+              path_or_fileobj='adopted/manual_adoption.json',
+              path_in_repo=archive+'/adoption_manifest.json')
+          print('MANUAL TASK 2 ADOPTION VERIFIED:',os.environ['STAGE'])
+          PY
+      - name: Retain adoption manifest and diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task2-adopted-${{ matrix.stage }}-${{ github.run_id }}
+          path: |
+            adopted/manual_adoption.json
+            adopted/task2_results/run_manifest.json
+            adopted/task2_results/${{ matrix.subfolder }}/completed.json
+            adopted/*.log
+          if-no-files-found: warn
+          retention-days: 30
