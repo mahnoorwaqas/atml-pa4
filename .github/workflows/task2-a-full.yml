@@ -1,0 +1,81 @@
+name: Task 2A full attention GPU benchmarks
+on:
+  workflow_run:
+    workflows: ["Task 2A GPU attention correctness smoke"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  benchmark:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      OWNER: mahnoorwaqas21
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install kaggle six "huggingface_hub==0.36.2"
+      - name: Generate Task 2A full pinned GPU notebook
+        run: |
+          python scripts/make_task2_kernel.py --owner "$OWNER" \
+            --sha "$GITHUB_SHA" --part a \
+            --run-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --output submission
+      - name: Submit full Task 2A benchmarks
+        run: kaggle kernels push -p submission
+      - name: Poll actual Kaggle completion
+        shell: bash
+        run: |
+          set -euo pipefail
+          kernel="$OWNER/atml-t2-a-dense-4-mixed-6304-f-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "Full A https://www.kaggle.com/code/$kernel"
+          for ((i=0;i<325;i++));do
+            state="$(kaggle kernels status "$kernel" 2>&1 || true)"
+            echo "$state"
+            upper="${state^^}"
+            if [[ "$upper" == *"COMPLETE"* ]];then exit 0;fi
+            if [[ "$upper" == *"ERROR"* || "$upper" == *"CANCEL"* || "$upper" == *"FAILED"* || "$upper" == *"NOT FOUND"* ]];then exit 1;fi
+            sleep 60
+          done
+          exit 1
+      - name: Retrieve timings and failure logs
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p retrieved
+          kaggle kernels output "$OWNER/atml-t2-a-dense-4-mixed-6304-f-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -p retrieved || true
+      - name: Check 31 configured conditions and archive results privately
+        if: success()
+        run: |
+          python - <<'PY'
+          import json,os,pathlib
+          from huggingface_hub import HfApi
+          folder=pathlib.Path('retrieved/task2_results/attention')
+          done=json.loads((folder/'completed.json').read_text())
+          assert done['finished'] and not done['smoke'] and done['rows']==31
+          rows=[json.loads(l) for l in (folder/'operators.jsonl').read_text().splitlines()]
+          assert len(rows)==31 and all(x['status'] in ('complete','unsupported_or_oom') for x in rows)
+          if not any(x['operator']=='sdpa' and x['length']==8192 for x in rows):
+            raise RuntimeError('Missing 8192 SDPA sweep')
+          api=HfApi(token=os.environ['HF_TOKEN'])
+          repo='mahnoorwaqas/atml-pa4-results'
+          assert api.repo_info(repo,repo_type='dataset').private
+          api.upload_folder(repo_id=repo,repo_type='dataset',
+            folder_path=str(folder),path_in_repo='task2/attention/github-run-'+os.environ['GITHUB_RUN_ID'])
+          print('Task 2A all 31 benchmark conditions archived privately')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task2a-full-${{ github.run_id }}
+          path: |
+            retrieved/task2_results/run_manifest.json
+            retrieved/task2_results/attention/completed.json
+            retrieved/task2_results/attention/operators.jsonl
+            retrieved/*.log
+          if-no-files-found: warn
+          retention-days: 30
