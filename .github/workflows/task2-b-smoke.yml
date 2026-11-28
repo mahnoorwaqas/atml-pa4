@@ -45,7 +45,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          kernel="$OWNER/atml-t2-b-$ARCH-16-mixed-6304-s-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          short_arch="$ARCH"
+          if [[ "$ARCH" == "mixed_dilated" ]];then short_arch=dil;fi
+          if [[ "$ARCH" == "intervention" ]];then short_arch=curr;fi
+          kernel="$OWNER/atml-t2-b-$short_arch-16-mixed-6304-s-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           echo "GPU smoke https://www.kaggle.com/code/$kernel"
           for ((i=0;i<115;i++));do
             state="$(kaggle kernels status "$kernel" 2>&1 || true)"
@@ -61,7 +64,10 @@ jobs:
         continue-on-error: true
         run: |
           mkdir -p retrieved
-          kaggle kernels output "$OWNER/atml-t2-b-$ARCH-16-mixed-6304-s-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -p retrieved || true
+          short_arch="$ARCH"
+          if [[ "$ARCH" == "mixed_dilated" ]];then short_arch=dil;fi
+          if [[ "$ARCH" == "intervention" ]];then short_arch=curr;fi
+          kaggle kernels output "$OWNER/atml-t2-b-$short_arch-16-mixed-6304-s-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -p retrieved || true
       - name: Ensure exactly 3 actual updates and valid checkpoint
         if: success()
         run: |
