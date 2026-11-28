@@ -1,0 +1,88 @@
+name: Task 2B MQAR GPU smoke
+on:
+  workflow_run:
+    workflows: ["Task 2A GPU attention correctness smoke"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 125
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        architecture: [dense,local,linear,mixed_dilated,intervention]
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      OWNER: mahnoorwaqas21
+      ARCH: ${{ matrix.architecture }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install kaggle six
+      - name: Compile and construct private 3-update model smoke
+        run: |
+          python -m py_compile task2/attention.py task2/mqar_model.py task2/train_b.py
+          python scripts/make_task2_kernel.py --owner "$OWNER" \
+            --sha "$GITHUB_SHA" --part b \
+            --architecture "$ARCH" --k 16 --regime mixed --seed 6304 \
+            --smoke --run-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --output submission
+          python - <<'PY'
+          import ast,json
+          nb=json.load(open('submission/kernel.ipynb'))
+          ast.parse(''.join(nb['cells'][0]['source']))
+          PY
+      - name: Push GPU smoke
+        run: kaggle kernels push -p submission
+      - name: Wait until real train step executes on Kaggle GPU
+        shell: bash
+        run: |
+          set -euo pipefail
+          kernel="$OWNER/atml-t2-b-$ARCH-16-mixed-6304-s-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "GPU smoke https://www.kaggle.com/code/$kernel"
+          for ((i=0;i<115;i++));do
+            state="$(kaggle kernels status "$kernel" 2>&1 || true)"
+            echo "$state"
+            upper="${state^^}"
+            if [[ "$upper" == *"COMPLETE"* ]];then exit 0;fi
+            if [[ "$upper" == *"ERROR"* || "$upper" == *"CANCEL"* || "$upper" == *"FAILED"* || "$upper" == *"NOT FOUND"* ]];then exit 1;fi
+            sleep 60
+          done
+          exit 1
+      - name: Collect smoke outputs even on failure
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p retrieved
+          kaggle kernels output "$OWNER/atml-t2-b-$ARCH-16-mixed-6304-s-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -p retrieved || true
+      - name: Ensure exactly 3 actual updates and valid checkpoint
+        if: success()
+        run: |
+          python - <<'PY'
+          import json,pathlib
+          p=pathlib.Path('retrieved/task2_results/mqar')
+          r=json.loads((p/'completed.json').read_text())
+          assert r['finished'] and r['smoke'] and r['updates']==3
+          assert r['params']>0
+          assert (p/'final_checkpoint.pt').exists()
+          assert (p/'learning_curve.jsonl').exists()
+          print('Model family checked:',r)
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task2b-smoke-${{ matrix.architecture }}-${{ github.run_id }}
+          path: |
+            submission/kernel-metadata.json
+            retrieved/task2_results/run_manifest.json
+            retrieved/task2_results/mqar/completed.json
+            retrieved/*.log
+          if-no-files-found: warn
+          retention-days: 30
