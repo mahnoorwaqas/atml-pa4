@@ -19,11 +19,15 @@ jobs:
       - name: Check fixed required B2 config matrix and 3-seed budget
         run: |
           python - <<'PY'
-          from task2.train_b import BASELINES,SEEDS
-          assert len(BASELINES)==13
-          assert len(SEEDS)==3
-          assert len(set(BASELINES))==13
-          assert set(SEEDS)=={6304,6305,6306}
+          import ast,pathlib
+          tree=ast.parse(pathlib.Path('task2/train_b.py').read_text())
+          assignments={t.id:node.value for node in tree.body if isinstance(node,ast.Assign) for t in node.targets if isinstance(t,ast.Name)}
+          configurations=ast.literal_eval(assignments['BASELINES'])
+          seeds=ast.literal_eval(assignments['SEEDS'])
+          assert len(configurations)==13
+          assert len(seeds)==3
+          assert len(set(configurations))==13
+          assert set(seeds)=={6304,6305,6306}
           print('Verified baseline matrix: 13 × 3 and intervention 1 × 3')
           PY
       - name: Generate syntax-checkable smoke notebook
