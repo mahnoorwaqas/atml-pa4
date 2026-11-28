@@ -1,0 +1,31 @@
+name: Inspect manually restarted Task 2 GPU notebooks
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/task2-manual-reconcile.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+    steps:
+      - run: python -m pip install -q kaggle six
+      - name: Identify existing Task 2 notebooks and their current states
+        shell: bash
+        run: |
+          echo "=== Your Task 2 notebooks ==="
+          kaggle kernels list --mine --page-size 100 2>&1 | grep -E "(ref|----|atml-t2)" || true
+          for slug in \
+            atml-t2-a-dense-4-mixed-6304-f-46191113562-1 \
+            atml-t2-b-dense-16-mixed-6304-s-46191113608-1 \
+            atml-t2-b-local-16-mixed-6304-s-46191113608-1 \
+            atml-t2-b-linear-16-mixed-6304-s-46191113608-1 \
+            atml-t2-b-dil-16-mixed-6304-s-46191113608-1 \
+            atml-t2-b-curr-16-mixed-6304-s-46191113608-1; do
+            echo "=== ${slug} ==="
+            kaggle kernels status "mahnoorwaqas21/${slug}" || true
+          done
