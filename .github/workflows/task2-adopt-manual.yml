@@ -1,0 +1,86 @@
+name: Adopt existing manual Task 2A Kaggle smoke
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/task2-adopt-manual.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  adopt:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      KERNEL: mahnoorwaqas21/atml-t2-a-dense-4-mixed-6304-s-46190828084-1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install kaggle six "huggingface_hub==0.36.2"
+      - name: Follow existing manually rerun Kaggle notebook without submission
+        shell: bash
+        run: |
+          set -euo pipefail
+          echo "Adopted notebook: https://www.kaggle.com/code/$KERNEL"
+          for ((i=0;i<20;i++));do
+            status="$(kaggle kernels status "$KERNEL" 2>&1 || true)"
+            echo "$status"
+            upper="${status^^}"
+            if [[ "$upper" == *"COMPLETE"* ]];then exit 0;fi
+            if [[ "$upper" == *"ERROR"* || "$upper" == *"FAILED"* || "$upper" == *"CANCEL"* || "$upper" == *"NOT FOUND"* || "$upper" == *"PERMISSION"* ]];then exit 1;fi
+            sleep 60
+          done
+          exit 1
+      - name: Retrieve actual manually completed output
+        run: |
+          mkdir -p adopted
+          kaggle kernels output "$KERNEL" -p adopted
+      - name: Verify exact Task 2A smoke measurements and private archive
+        run: |
+          python - <<'PY'
+          import json,os,pathlib
+          from huggingface_hub import HfApi
+          p=pathlib.Path('adopted/task2_results/attention')
+          done=json.loads((p/'completed.json').read_text())
+          assert done['finished'] and done['smoke'] and done['rows']==6
+          assert done['causal_future_max_error']<1e-5
+          records=[json.loads(s) for s in (p/'operators.jsonl').read_text().splitlines() if s.strip()]
+          assert len(records)==6
+          assert {x['operator'] for x in records}=={'dense','tiled','sdpa'}
+          assert {x['dtype'] for x in records}=={'float16','float32'}
+          manifest=json.loads(pathlib.Path('adopted/task2_results/run_manifest.json').read_text())
+          assert manifest['finished'] and manifest['part']=='a'
+          assert manifest['config']['smoke']
+          registration={
+            'adopted_kernel':os.environ['KERNEL'],
+            'original_github_run':46190828084,
+            'run_manifest':manifest,
+            'completed':done,
+            'provenance':'existing Kaggle notebook, no duplicate kernels push or re-execution'}
+          pathlib.Path('adopted/manual_adoption.json').write_text(json.dumps(registration,indent=2)+'\n')
+          api=HfApi(token=os.environ['HF_TOKEN'])
+          repo='mahnoorwaqas/atml-pa4-results'
+          assert api.repo_info(repo,repo_type='dataset').private
+          api.upload_folder(repo_id=repo,repo_type='dataset',
+                  folder_path='adopted/task2_results/attention',
+                  path_in_repo='task2/attention/manual-adopted-46190828084')
+          api.upload_file(repo_id=repo,repo_type='dataset',
+                  path_or_fileobj='adopted/manual_adoption.json',
+                  path_in_repo='task2/attention/manual-adopted-46190828084/adoption_manifest.json')
+          print('TASK 2 MANUAL SMOKE ADOPTED: verified 6 runs and source notebook')
+          PY
+      - name: Keep auditable adoption manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task2-manual-adoption-${{ github.run_id }}
+          path: |
+            adopted/manual_adoption.json
+            adopted/task2_results/attention/completed.json
+            adopted/task2_results/run_manifest.json
+            adopted/*.log
+          if-no-files-found: warn
+          retention-days: 30
