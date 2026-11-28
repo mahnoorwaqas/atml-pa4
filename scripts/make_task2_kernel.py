@@ -14,9 +14,10 @@ p.add_argument('--smoke',action='store_true')
 a=p.parse_args()
 assert re.fullmatch('[0-9a-f]{40}',a.sha)
 assert re.fullmatch('[a-z0-9-]+',a.owner)
-slug=(f'atml-t2-{a.part}-{a.architecture}-{a.k}-{a.regime}-{a.seed}-'
+short_arch={'mixed_dilated':'dil','intervention':'curr'}.get(a.architecture,a.architecture)
+slug=(f'atml-t2-{a.part}-{short_arch}-{a.k}-{a.regime}-{a.seed}-'
       f'{"s" if a.smoke else "f"}-{a.run_id}')
-if len(slug)>60:raise ValueError(slug)
+if len(slug)>50:raise ValueError(slug)
 cfg=vars(a).copy()
 cfg['output']=None
 cfg['staff_revision']='6a0a9ec9da7ef3d313ee3036cfec493886723644'
