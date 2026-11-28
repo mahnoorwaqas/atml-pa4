@@ -79,8 +79,12 @@ def main():
     def learning_rate(t):
         if t<=200:return .0008*t/200
         return .0008*(1.-.85*(t-200)/(4500-200))
-    dev_cases={r:[make_example('development',a.k,r,i) for i in range(64 if a.smoke else 256)]
-               for r in ('near','far','mixed')}
+    # Use the supplied frozen development asset, not a reconstructed test stream.
+    dev_all=read_gz(a.staff/'data/mqar/mqar_development.jsonl.gz')
+    dev_cases={r:[row for row in dev_all if row['K']==a.k and row['regime']==r]
+                for r in ('near','far','mixed')}
+    assert all(len(records)==256 for records in dev_cases.values())
+    if a.smoke:dev_cases={r:records[:16] for r,records in dev_cases.items()}
     curves=[]
     start=time.time()
     for step in range(1,train_count+1):
