@@ -1,0 +1,54 @@
+name: Reconcile manually restarted Task 2B local smoke
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/task2-check-manual-local.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reconcile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install -q kaggle six "huggingface_hub==0.36.2"
+      - name: Discover manual Task 2B notebooks (no new submissions)
+        run: |
+          kaggle kernels list --mine --page-size 100 | grep -E '(^ref|----|atml-t2-b)' || true
+          kaggle kernels status "mahnoorwaqas21/atml-t2-b-local-16-mixed-6304-s-46191113608-1" || true
+      - name: Adopt local smoke if finished; never push
+        shell: bash
+        run: |
+          set -euo pipefail
+          kernel="mahnoorwaqas21/atml-t2-b-local-16-mixed-6304-s-46191113608-1"
+          state="$(kaggle kernels status "$kernel" 2>&1 || true)"
+          echo "$state"
+          if [[ "${state^^}" != *"COMPLETE"* ]]; then
+            echo "Local smoke not yet complete; leaving original GitHub poller to follow the manually restarted notebook."
+            exit 0
+          fi
+          mkdir -p retrieved
+          kaggle kernels output "$kernel" -p retrieved
+          python - <<'PY'
+          import json,os,pathlib
+          from huggingface_hub import HfApi
+          p=pathlib.Path('retrieved/task2_results/mqar')
+          done=json.loads((p/'completed.json').read_text())
+          manifest=json.loads(pathlib.Path('retrieved/task2_results/run_manifest.json').read_text())
+          assert done['finished'] and done['smoke'] and done['updates']==3
+          assert manifest['finished'] and manifest['part']=='b'
+          assert manifest['config']['architecture']=='local'
+          assert (p/'final_checkpoint.pt').exists()
+          repo='mahnoorwaqas/atml-pa4-results'
+          api=HfApi(token=os.environ['HF_TOKEN'])
+          assert api.repo_info(repo,repo_type='dataset').private
+          path='task2/smokes/local/manual-adopted-46191113608'
+          api.upload_folder(repo_id=repo,repo_type='dataset',folder_path=str(p),path_in_repo=path)
+          print('Adopted completed local smoke, no new GPU job')
+          PY
