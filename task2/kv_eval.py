@@ -333,7 +333,13 @@ def run_case(model,tok,row,revision,max_new_tokens):
             'fp16_original_context_bytes':full_bytes(L,nlayers,Hkv,d),
             'realized_fraction_full_fp16':pkg['actual_bytes']/full_bytes(L,nlayers,Hkv,d),
             'retained_evidence_fraction_fp16':evidence_fraction,
-            'evidence_token_count':len(evidence),'method_metadata':{
+            'evidence_token_count':len(evidence),
+            # Gold spans are attached ONLY to evaluation records, after scores and
+            # selection have already been computed without oracle evidence.
+            'evidence_token_indices':evidence,
+            'gold_evidence_char_span':[row['evidence_char_start'],row['evidence_char_end']],
+            'gold_evidence_text':row['evidence_text'],
+            'method_metadata':{
              k:v for k,v in meta.items() if k!='selected_fp16_positions'},
             'selected_fp16_indices':meta['selected_fp16_positions'],
             'scoring_basis':'rotary Q-K FP32 SDPA-compatible manual weights; no gold input',
