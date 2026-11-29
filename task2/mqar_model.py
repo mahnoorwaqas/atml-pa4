@@ -3,7 +3,7 @@ from __future__ import annotations
 import math,torch
 from torch import nn
 from torch.nn import functional as F
-from task2.attention import linear_elu,causal_mask
+from task2.attention import linear_elu,selective_linear_elu,causal_mask
 
 class Attention(nn.Module):
     def __init__(self,width=128,heads=4,mode='dense'):
@@ -11,6 +11,8 @@ class Attention(nn.Module):
         self.width=width;self.heads=heads;self.dim=width//heads
         self.mode=mode;self.qkv=nn.Linear(width,3*width,bias=True)
         self.proj=nn.Linear(width,width,bias=True)
+        self.write_gate=(nn.Linear(width,heads,bias=True)
+                         if mode=='selective' else None)
     def forward(self,x,override=None):
         b,n,w=x.shape
         q,k,v=self.qkv(x).chunk(3,dim=-1)
@@ -19,6 +21,10 @@ class Attention(nn.Module):
         mode=override or self.mode
         if mode=='linear':
             y=linear_elu(q,k,v)
+        elif mode=='selective':
+            if self.write_gate is None:raise ValueError('Missing selective write gate')
+            gate=torch.sigmoid(self.write_gate(x)).transpose(1,2).unsqueeze(-1)
+            y=selective_linear_elu(q,k,v,gate)
         elif mode=='mixed_dilated':
             # Explicit dense head-specific boolean masks: this is not a sparse kernel.
             local=causal_mask(n,'local',device=x.device)
