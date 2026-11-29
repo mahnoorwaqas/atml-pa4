@@ -50,8 +50,8 @@ def main():
                 result['encode']=measure(pack,2 if a.smoke else 10,1 if a.smoke else 3)
                 packed=pack()
                 result['actual_serialized_bytes']=packed['actual_bytes']
-                result['realized_fraction_fp16_bytes']=packed['actual_bytes']/
-                                               result['theoretical_full_fp16_bytes']
+                result['realized_fraction_fp16_bytes']=(packed['actual_bytes']/
+                                               result['theoretical_full_fp16_bytes'])
                 if bits==4 and layout=='channel_key':
                     expect=theoretical_reference_bytes(length,layers,heads,d)*batch
                     assert expect==packed['actual_bytes'],(expect,packed['actual_bytes'])
