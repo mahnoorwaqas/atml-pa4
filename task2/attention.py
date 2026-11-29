@@ -62,3 +62,24 @@ def linear_elu(q,k,v):
     numerator=torch.einsum('...td,...tdv->...tv',q,skv)
     denominator=(q*zk).sum(dim=-1,keepdim=True).clamp_min(1e-6)
     return (numerator/denominator).to(v.dtype)
+
+def selective_linear_elu(q,k,v,write_gate):
+    """Assignment B3: input-dependent selective writes to the SAME ELU recurrent state.
+
+    write_gate: (B,H,T,1) learned sigmoid; both KV numerator and normalizer
+    receive identical update gate. During inference only S_KV and Z persist:
+    unchanged dimensions/precision relative to linear_elu.
+    Training uses explicit differentiable prefix states (like linear_elu).
+    """
+    q=F.elu(q.float())+1
+    k=F.elu(k.float())+1
+    v=v.float()
+    gate=write_gate.float()
+    if gate.shape!=(*q.shape[:-1],1):
+        raise ValueError("Expected a scalar per head/token write gate")
+    gated_k=k*gate
+    skv=(gated_k.unsqueeze(-1)*v.unsqueeze(-2)).cumsum(dim=-3)
+    zk=gated_k.cumsum(dim=-2)
+    numerator=torch.einsum('...td,...tdv->...tv',q,skv)
+    denominator=(q*zk).sum(dim=-1,keepdim=True).clamp_min(1e-6)
+    return (numerator/denominator).to(v.dtype)
