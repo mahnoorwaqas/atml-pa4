@@ -1,4 +1,5 @@
 name: Task 2C physical KV codec and Qwen GPU smoke
+# v2: compile-check correction before GPU submission
 on:
   push:
     branches: [main]
