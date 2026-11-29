@@ -1,0 +1,107 @@
+name: Task 2B selective-state B3 rerun
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/task2-b-selective.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  train:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {architecture: selective, k: 16, regime: mixed, seed: 6304}
+          - {architecture: selective, k: 16, regime: mixed, seed: 6305}
+          - {architecture: selective, k: 16, regime: mixed, seed: 6306}
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      OWNER: mahnoorwaqas21
+      ARCH: ${{ matrix.architecture }}
+      K: ${{ matrix.k }}
+      REGIME: ${{ matrix.regime }}
+      SEED: ${{ matrix.seed }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install kaggle six "huggingface_hub==0.36.2"
+      - name: Generate exactly 4500-update Task 2B training notebook
+        run: |
+          python scripts/make_task2_kernel.py --owner "$OWNER" \
+            --sha "$GITHUB_SHA" --part b \
+            --architecture "$ARCH" --k "$K" --regime "$REGIME" --seed "$SEED" \
+            --run-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --output submission
+      - name: Submit one independent 4500-update GPU training
+        run: kaggle kernels push -p submission
+      - name: Check each training's actual Kaggle status
+        shell: bash
+        run: |
+          set -euo pipefail
+          short_arch="$ARCH"
+          if [[ "$ARCH" == "mixed_dilated" ]];then short_arch=dil;fi
+          if [[ "$ARCH" == "intervention" ]];then short_arch=curr;fi
+          if [[ "$ARCH" == "selective" ]];then short_arch=sel;fi
+          kernel="$OWNER/atml-t2-b-$short_arch-$K-$REGIME-$SEED-f-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "Training Kaggle: https://www.kaggle.com/code/$kernel"
+          for ((i=0;i<325;i++));do
+            state="$(kaggle kernels status "$kernel" 2>&1 || true)"
+            echo "$state"
+            upper="${state^^}"
+            if [[ "$upper" == *"COMPLETE"* ]];then exit 0;fi
+            if [[ "$upper" == *"ERROR"* || "$upper" == *"CANCEL"* || "$upper" == *"FAILED"* || "$upper" == *"NOT FOUND"* ]];then exit 1;fi
+            sleep 60
+          done
+          exit 1
+      - name: Retrieve model weights and tracked curves
+        if: always()
+        continue-on-error: true
+        run: |
+          short_arch="$ARCH"
+          if [[ "$ARCH" == "mixed_dilated" ]];then short_arch=dil;fi
+          if [[ "$ARCH" == "intervention" ]];then short_arch=curr;fi
+          mkdir -p retrieved
+          kaggle kernels output "$OWNER/atml-t2-b-$short_arch-$K-$REGIME-$SEED-f-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -p retrieved || true
+      - name: Verify exact 4500 steps and 1024 test sequences per regime then archive
+        if: success()
+        run: |
+          python - <<'PY'
+          import json,pathlib,os
+          from huggingface_hub import HfApi
+          path=pathlib.Path('retrieved/task2_results/mqar')
+          done=json.loads((path/'completed.json').read_text())
+          assert done['finished'] and not done['smoke']
+          assert done['updates']==4500
+          assert done['architecture']==os.environ['ARCH']
+          assert done['k']==int(os.environ['K'])
+          assert done['regime']==os.environ['REGIME']
+          assert done['seed']==int(os.environ['SEED'])
+          assert all(done['test'][regime]['total']==1024*int(os.environ['K'])
+                     for regime in ('near','far','mixed'))
+          assert (path/'final_checkpoint.pt').exists()
+          assert (path/'learning_curve.jsonl').exists()
+          api=HfApi(token=os.environ['HF_TOKEN'])
+          repo='mahnoorwaqas/atml-pa4-results'
+          assert api.repo_info(repo,repo_type='dataset').private
+          prefix='task2/mqar/'+os.environ['ARCH']+'_K'+os.environ['K']+'_'+os.environ['REGIME']+'_seed'+os.environ['SEED']
+          api.upload_folder(repo_id=repo,repo_type='dataset',folder_path=str(path),
+                 path_in_repo=prefix+'/github-run-'+os.environ['GITHUB_RUN_ID'])
+          print('MQAR 4500-step final checkpoint and disjoint 3072 test sequences archived')
+          PY
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task2b-selective-${{ matrix.architecture }}-${{ matrix.k }}-${{ matrix.regime }}-${{ matrix.seed }}
+          path: |
+            submission/kernel-metadata.json
+            retrieved/task2_results/run_manifest.json
+            retrieved/task2_results/mqar/completed.json
+            retrieved/*.log
+          if-no-files-found: warn
+          retention-days: 30
