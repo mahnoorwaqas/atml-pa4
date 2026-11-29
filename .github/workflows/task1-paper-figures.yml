@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/task1-paper-figures.yml'
+      - 'scripts/task1_five_panel.py'
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,6 +27,8 @@ jobs:
         run: python task1/summarize.py --root collected --out task1_summary
       - name: Render Task 1 quality and allocation PDF figures
         run: python scripts/task1_paper_figures.py --summary task1_summary --out task1_report_figures
+      - name: Render five-panel paper figure
+        run: python scripts/task1_five_panel.py --summary task1_summary --out task1_report_figures
       - uses: actions/upload-artifact@v4
         if: always()
         with:
