@@ -16,7 +16,7 @@ for f in files:
     match=regexp.match(f)
     if match:available[match.group(1)].append((int(match.group(2)),int(match.group(3))))
 expected=('baseline','mag25','mag50','mag75','wanda25','wanda50','wanda75',
-          'adaptive50','adaptive75','structured50',
+          'adaptive50','adaptive75','owl50','owl75','alpha50','alpha75','structured50',
           'int8','int4','int3','awq8','awq4','awq3','mixed4','mixed3')
 missing=sorted(set(expected)-set(available))
 if missing and not a.allow_partial:raise RuntimeError('Missing completed conditions '+str(missing))
