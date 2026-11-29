@@ -1,0 +1,42 @@
+name: Task 2C aggregate 180-case paired report
+on:
+  workflow_run:
+    workflows: ["Task 2C full 180-prompt KV cache evaluation"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  report:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      TASK2C_RUN_ID: ${{ github.event.workflow_run.id }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install numpy "huggingface_hub==0.36.2"
+      - name: Verify all 180 matched prompts and run 2000 paired bootstraps
+        run: |
+          python task2/kv_report.py --run-id "$TASK2C_RUN_ID" --out report
+          cat report/task2c_summary.md
+      - name: Archive entire final statistical report privately
+        run: |
+          python - <<'PY'
+          import os
+          from huggingface_hub import HfApi
+          api=HfApi(token=os.environ['HF_TOKEN'])
+          repo='mahnoorwaqas/atml-pa4-results'
+          assert api.repo_info(repo,repo_type='dataset').private
+          api.upload_folder(repo_id=repo,repo_type='dataset',folder_path='report',
+            path_in_repo='task2/kv_cache/analyses/github-run-'+os.environ['TASK2C_RUN_ID'])
+          print('Task 2C final statistical report archived privately')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: task2c-180-paired-report-${{ github.run_id }}
+          path: report/*
+          retention-days: 30
