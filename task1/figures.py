@@ -62,6 +62,41 @@ for filename in sorted(a.summary.parent.glob('*_sensitivity_allocation.json')):
         visualizations['quantization_int2_vs_int4_sensitivity']={
             k:v['2']-v['4'] for k,v in obj['calibration_bit_errors'].items()}
         visualizations['allocated_bits']=obj['bits_by_projection']
+
+    if 'literature_sensitivity' in obj:
+        by_block=obj['literature_sensitivity']
+        blocks=sorted(map(int,by_block))
+        metric_name=('outlier_ratio' if method.startswith('owl') else 'pl_alpha_hill')
+        xs=np.array(blocks)
+        ys=np.array([by_block[str(k)][metric_name] for k in blocks])
+        fig,ax=plt.subplots(figsize=(10,4))
+        ax.plot(xs,ys,marker='o')
+        ax.set_xlabel('Transformer block')
+        ax.set_ylabel(metric_name)
+        ax.set_title(f'{method}: published sensitivity indicator')
+        ax.grid(alpha=.3)
+        fig.tight_layout()
+        fig.savefig(a.output/f'{method}_literature_metric.png',dpi=180)
+        plt.close(fig)
+        allocation=obj['literature_allocation']['exact_block_zeros']
+        # Read block weight counts from the sensitivity audit when available.
+        weights={int(k):(int(v['weights']) if 'weights' in v else
+                           sum(int(record['eligible_weights']) for name,record
+                               in json.loads((a.summary.parent/f'{method}_projection_map.json').read_text()).items()
+                               if re.search(r'layers\.(\d+)\.',name)
+                               and int(re.search(r'layers\.(\d+)\.',name).group(1))==int(k)))
+                 for k,v in by_block.items()}
+        rates=np.array([allocation[str(k)]/weights[k] for k in blocks])
+        fig,ax=plt.subplots(figsize=(10,4))
+        ax.bar(xs,rates)
+        ax.set_ylim(0,1)
+        ax.set_xlabel('Transformer block')
+        ax.set_ylabel('Allocated fraction of eligible weights pruned')
+        ax.set_title(f'{method}: final matched-budget block sparsity')
+        ax.grid(axis='y',alpha=.3)
+        fig.tight_layout()
+        fig.savefig(a.output/f'{method}_block_allocation.png',dpi=180)
+        plt.close(fig)
     for kind,records in visualizations.items():
         layers=sorted({int(m.group(1)) for k in records
                        if (m:=re.search(r'layers\.(\d+)\.',k))})
