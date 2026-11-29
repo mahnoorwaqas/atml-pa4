@@ -6,6 +6,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 import protocol as proto
+import literature_alloc as literature
 
 ELIGIBLE = ("q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj")
 MODEL = "Qwen/Qwen2.5-1.5B"
@@ -128,6 +129,16 @@ def apply(m,method,sparsity,bits,norms,feature_sq,samples):
         assert sum(alloc.values())==target
         info["allocation_zeros"]=alloc
         info["sensitivity_probe"]=sensitivity
+    if method in ("owl","alpha"):
+        if method=="owl":
+            metric,diagnostics=literature.owl_scores(mods,norms,multiplier=5.0)
+        else:
+            metric,diagnostics=literature.alpha_scores(mods)
+        alloc,alloc_detail=literature.block_allocation(mods,metric,method,sparsity)
+        info["literature_method"]=method
+        info["literature_sensitivity"]=diagnostics
+        info["literature_allocation"]=alloc_detail
+        info["allocation_zeros"]=alloc
     if method=="mixed":
         options={};budget=0
         for name,layer in mods.items():
@@ -148,10 +159,10 @@ def apply(m,method,sparsity,bits,norms,feature_sq,samples):
             w=layer.weight
             initial=w.detach().clone()
             score=initial.float().abs()
-            if method in ("wanda","nonuniform","structured"):
+            if method in ("wanda","nonuniform","structured","owl","alpha"):
                 score*=norms[name].to(w.device).float()[None,:]
-            if method in ("magnitude","wanda","nonuniform","structured"):
-                zeros=(alloc[name] if method=="nonuniform" else
+            if method in ("magnitude","wanda","nonuniform","structured","owl","alpha"):
+                zeros=(alloc[name] if method in ("nonuniform","owl","alpha") else
                        w.numel()//2 if method=="structured" else
                        w.shape[0]*round(w.shape[1]*sparsity))
                 mask=proto.ranked_mask(w,score,zeros,method=="structured")
@@ -237,7 +248,7 @@ def bench(m,tok,device,out):
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--data",required=True);p.add_argument("--output",required=True)
-    p.add_argument("--method",required=True,choices=["baseline","magnitude","wanda","structured","nonuniform","ptq","awq","mixed"])
+    p.add_argument("--method",required=True,choices=["baseline","magnitude","wanda","structured","nonuniform","owl","alpha","ptq","awq","mixed"])
     p.add_argument("--sparsity",type=float,default=.5);p.add_argument("--bits",type=int,default=4)
     p.add_argument("--diagnostic-only",action="store_true")
     a=p.parse_args();torch.manual_seed(6304);random.seed(6304);np.random.seed(6304)
