@@ -80,7 +80,7 @@ def block_counts(mods):
     return {idx:sum(layer.weight.numel() for _,layer in items)
             for idx,items in grouped(mods).items()}
 
-def _bounded_exact_counts(scores,sizes,target,global_sparsity,lower=.10,upper=.85):
+def _bounded_exact_counts(scores,sizes,target,global_sparsity,lower=.10,upper=.85,minimum_counts=None,maximum_counts=None):
     """Published monotone mappings plus bounded exact global integer matching.
 
     All block sizes and targets are integers. Fractional sparsities use a single
@@ -98,8 +98,12 @@ def _bounded_exact_counts(scores,sizes,target,global_sparsity,lower=.10,upper=.8
     width=.10
     base={k:global_sparsity+width*(2*norm[k]-1) for k in keys}
     capacity={k:int(sizes[k]) for k in keys}
-    minima={k:math.ceil(lower*capacity[k]) for k in keys}
-    maxima={k:math.floor(upper*capacity[k]) for k in keys}
+    minima={k:(int(minimum_counts[k]) if minimum_counts is not None
+               else math.ceil(lower*capacity[k])) for k in keys}
+    maxima={k:(int(maximum_counts[k]) if maximum_counts is not None
+               else math.floor(upper*capacity[k])) for k in keys}
+    if any(not 0<=minima[k]<=maxima[k]<=capacity[k] for k in keys):
+        raise ValueError('Invalid integer bounds')
     if not sum(minima.values())<=target<=sum(maxima.values()):
         raise ValueError("Infeasible bounded target")
     def real_counts(shift):
@@ -140,18 +144,37 @@ def block_allocation(mods,metric,method,sparsity):
         # Higher exponent => less heavy-tailed => higher sparsity.
         scores={k:float(metric[k]) for k in sizes}
     else:raise ValueError(method)
-    block_zeros,detail=_bounded_exact_counts(scores,sizes,target,sparsity)
+    groups=grouped(mods)
+    block_min={idx:sum(math.ceil(.10*layer.weight.numel()) for _,layer in items)
+               for idx,items in groups.items()}
+    block_max={idx:sum(math.floor(.85*layer.weight.numel()) for _,layer in items)
+               for idx,items in groups.items()}
+    block_zeros,detail=_bounded_exact_counts(scores,sizes,target,sparsity,
+                          minimum_counts=block_min,maximum_counts=block_max)
     result={}
-    for idx,items in grouped(mods).items():
+    for idx,items in groups.items():
         block_budget=block_zeros[idx]
         quotas={name:layer.weight.numel()*block_budget/sizes[idx]
                 for name,layer in items}
-        local={name:math.floor(quotas[name]) for name,_ in items}
-        left=block_budget-sum(local.values())
-        for name,_ in sorted(items,key=lambda kv:(-(quotas[kv[0]]-local[kv[0]]),kv[0])):
-            if left<=0:break
-            local[name]+=1;left-=1
-        if left:raise AssertionError("Projection apportionment")
+        lower={name:math.ceil(.10*layer.weight.numel()) for name,layer in items}
+        upper={name:math.floor(.85*layer.weight.numel()) for name,layer in items}
+        local={name:min(upper[name],max(lower[name],math.floor(quotas[name])))
+               for name,_ in items}
+        delta=block_budget-sum(local.values())
+        if delta>0:
+            for name,_ in sorted(items,key=lambda kv:(-(quotas[kv[0]]-local[kv[0]]),kv[0])):
+                step=min(delta,upper[name]-local[name])
+                local[name]+=step
+                delta-=step
+                if not delta:break
+        elif delta<0:
+            for name,_ in sorted(items,key=lambda kv:(quotas[kv[0]]-local[kv[0]],kv[0])):
+                step=min(-delta,local[name]-lower[name])
+                local[name]-=step
+                delta+=step
+                if not delta:break
+        if delta or sum(local.values())!=block_budget:
+            raise AssertionError(f'Bounded projection apportionment failed for block {idx}: {delta}')
         result.update(local)
     if sum(result.values())!=target:raise AssertionError("Global exact zeros")
     for name,layer in mods.items():
