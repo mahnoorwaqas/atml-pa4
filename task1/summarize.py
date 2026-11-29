@@ -8,6 +8,11 @@ import argparse,csv,json,math,pathlib
 import numpy as np
 
 PAIRWISE=[("adaptive50","wanda50"),("adaptive75","wanda75"),
+          ("owl50","wanda50"),("owl75","wanda75"),
+          ("alpha50","wanda50"),("alpha75","wanda75"),
+          ("owl50","alpha50"),("owl75","alpha75"),
+          ("owl50","adaptive50"),("owl75","adaptive75"),
+          ("alpha50","adaptive50"),("alpha75","adaptive75"),
           ("mixed4","awq4"),("mixed3","awq3")]
 def load(path):return json.loads(path.read_text())
 def bootstrap_ppl(a,b,rep=2000,seed=6304):
@@ -124,7 +129,7 @@ def main():
             (args.out/f'{name}_projection_map.json').write_text(
                 json.dumps(data['per_projection'],indent=2)+'\n')
         diagnostic={k:data[k] for k in
-            ('allocation_zeros','sensitivity_probe','calibration_bit_errors',
+            ('allocation_zeros','sensitivity_probe','literature_sensitivity','literature_allocation','calibration_bit_errors',
              'bits_by_projection','eligible_q2_budget_bytes','eligible_q3_bytes')
             if k in data}
         if diagnostic:
