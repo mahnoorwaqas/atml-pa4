@@ -34,15 +34,21 @@ def bootstrap_ppl(a,b,rep=2000,seed=6304):
                 repetitions=rep,seed=seed,windows=len(a),tokens=int(n.sum()))
 def bootstrap_hs(a,b,metric,rep=2000,seed=6304):
     index_a={int(x["order"]):x for x in a};index_b={int(x["order"]):x for x in b}
-    if set(index_a)!=set(index_b):raise ValueError('HellaSwag IDs not matched')
-    keys=sorted(index_a)
+    # Secondary conditions may have only the fixed first 512 examples.
+    # Pair only identical manifest IDs, never compare unpaired accuracies.
+    keys=sorted(set(index_a)&set(index_b))
+    if keys!=sorted(set(index_a)) and keys!=sorted(set(index_b)):
+        raise ValueError('HellaSwag subsets differ beyond a shared fixed prefix')
+    for k in keys:
+        if int(index_a[k]['id'])!=int(index_b[k]['id']) or int(index_a[k]['label'])!=int(index_b[k]['label']):
+            raise ValueError('HellaSwag source or label mismatch at order '+str(k))
     if not keys:raise ValueError('No paired cases')
     dif=np.array([index_a[k][metric]-index_b[k][metric] for k in keys],dtype=float)
     rng=np.random.default_rng(seed)
     ix=rng.integers(0,len(keys),(rep,len(keys)))
     means=dif[ix].mean(axis=1)
     return dict(delta_accuracy=float(dif.mean()),ci95=np.quantile(means,[.025,.975]).tolist(),
-                examples=len(keys),repetitions=rep,seed=seed)
+                examples=len(keys),sample_basis='matched IDs: full intersection (512 if secondary condition uses diagnostic subset)',repetitions=rep,seed=seed)
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--root",type=pathlib.Path,required=True)
