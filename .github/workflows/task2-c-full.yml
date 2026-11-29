@@ -1,0 +1,124 @@
+name: Task 2C full 180-prompt KV cache evaluation
+on:
+  workflow_run:
+    workflows: ["Task 2C physical KV codec and Qwen GPU smoke"]
+    types: [completed]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  evaluate:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        include:
+          - {mode: systems, start: 0, count: 2}
+          - {mode: eval, start: 0, count: 30}
+          - {mode: eval, start: 30, count: 30}
+          - {mode: eval, start: 60, count: 30}
+          - {mode: eval, start: 90, count: 30}
+          - {mode: eval, start: 120, count: 30}
+          - {mode: eval, start: 150, count: 30}
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      OWNER: mahnoorwaqas21
+      MODE: ${{ matrix.mode }}
+      START: ${{ matrix.start }}
+      COUNT: ${{ matrix.count }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install kaggle six "huggingface_hub==0.36.2"
+      - name: Pin staff source model
+        run: |
+          python scripts/fetch_baseline_lock.py --run-id 45352560465 \
+            --attempt 1 --output source_revisions.json
+      - name: Generate exact pinned Task 2C full notebook
+        run: |
+          python scripts/make_task2c_kernel.py --owner "$OWNER" \
+            --sha "$GITHUB_SHA" --run-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --source-lock source_revisions.json --mode "$MODE" \
+            --start "$START" --count "$COUNT" --output submission
+      - name: Submit one full GPU job
+        run: kaggle kernels push -p submission
+      - name: Monitor real GPU execution and surface errors
+        shell: bash
+        run: |
+          set -euo pipefail
+          kernel="$OWNER/atml-t2c-$MODE-$START-full-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "TASK2C LIVE: https://www.kaggle.com/code/$kernel"
+          for ((i=0;i<325;i++));do
+            state="$(kaggle kernels status "$kernel" 2>&1 || true)"
+            echo "$state"
+            upper="${state^^}"
+            if [[ "$upper" == *"COMPLETE"* ]];then exit 0;fi
+            if [[ "$upper" == *"ERROR"* || "$upper" == *"CANCEL"* || "$upper" == *"FAILED"* || "$upper" == *"NOT FOUND"* || "$upper" == *"PERMISSION"* ]];then exit 1;fi
+            sleep 60
+          done
+          exit 1
+      - name: Collect Kaggle completed outputs and any errors
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p retrieved
+          kaggle kernels output "$OWNER/atml-t2c-$MODE-$START-full-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -p retrieved || true
+      - name: Verify actual full case outputs and archive privately
+        if: success()
+        run: |
+          python - <<'PY'
+          import json,os,pathlib
+          from huggingface_hub import HfApi
+          root=pathlib.Path('retrieved/task2c_results')
+          mode=os.environ['MODE'];start=int(os.environ['START']);count=int(os.environ['COUNT'])
+          path=root/('systems' if mode=='systems' else 'retrieval')
+          done=json.loads((path/'completed.json').read_text())
+          assert done['finished'] and not done['smoke']
+          if mode=='systems':
+              assert done['conditions']==12 and done['ten_repetition_protocol']
+              rows=[json.loads(l) for l in (path/'cache_systems.jsonl').read_text().splitlines()]
+              assert len(rows)==12
+              assert {(x['batch'],x['context_tokens']) for x in rows}=={
+                   (1,2048),(1,4096),(8,2048),(8,4096)}
+              assert all(x['encode']['repetitions']==10 and x['decode']['repetitions']==10
+                  and x['decode_step_including_unpack']['repetitions']==10
+                  for x in rows)
+              target=f'task2/kv_cache/full/github-run-{os.environ["GITHUB_RUN_ID"]}/systems'
+          else:
+              assert done['start']==start and done['cases']==count
+              assert done['observations']==6*count
+              rows=[json.loads(l) for l in (path/'observations.jsonl').read_text().splitlines()]
+              assert len(rows)==6*count
+              from collections import Counter
+              families=Counter(x['id'] for x in rows)
+              assert len(families)==count and all(k==6 for k in families.values())
+              for x in rows:
+                  if x['method']!='fp16_full':
+                      assert x['serialized_context_bytes']<=x['matched_int4_reference_bytes']
+                  assert x['reference_logit_max_diff']<=.15
+                  assert x['hundred_percent_eviction_max_diff']<=.05
+              target=(f'task2/kv_cache/full/github-run-{os.environ["GITHUB_RUN_ID"]}/'
+                       f'retrieval-shard-{start:03d}')
+          api=HfApi(token=os.environ['HF_TOKEN'])
+          repo='mahnoorwaqas/atml-pa4-results'
+          assert api.repo_info(repo,repo_type='dataset').private
+          api.upload_folder(repo_id=repo,repo_type='dataset',folder_path=str(path),path_in_repo=target)
+          print('VERIFIED AND ARCHIVED TASK 2C',mode,start,count)
+          PY
+      - name: Persist notebook execution manifests
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task2c-${{ matrix.mode }}-${{ matrix.start }}-${{ github.run_id }}
+          path: |
+            submission/kernel-metadata.json
+            retrieved/task2c_results/run_manifest.json
+            retrieved/task2c_results/*/completed.json
+            retrieved/*.log
+          if-no-files-found: warn
+          retention-days: 30
