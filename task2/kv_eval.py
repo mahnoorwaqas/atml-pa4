@@ -219,7 +219,7 @@ def rollout(model,tokenizer,package,suffix,absolute_start,max_new_tokens,
             s=timestamp()
             fp_static=package['fidx'].tolist() if package['bits']==2 else []
             q=encode_layers(frozen_from_cache(c),package['layout'],package['bits'],
-                            fp_selected=fp_static)
+                            fp_selected=fp_static,measure_errors=False)
             encode_after_suffix=timestamp()-s
             quantized_bytes_at_end=q['actual_bytes']
             c=decode_layers(q)
@@ -240,7 +240,7 @@ def rollout(model,tokenizer,package,suffix,absolute_start,max_new_tokens,
                 s=timestamp()
                 high=package['fidx'].tolist() if package['bits']==2 else []
                 p=encode_layers(frozen_from_cache(c),package['layout'],package['bits'],
-                                fp_selected=high)
+                                fp_selected=high,measure_errors=False)
                 quantized_bytes_at_end=p['actual_bytes']
                 c=decode_layers(p)
                 repack_seconds+=timestamp()-s
