@@ -5,6 +5,7 @@ on:
     paths:
       - 'task1/**'
       - 'tests/test_task1_protocol.py'
+      - 'tests/test_task1_literature.py'
       - 'tests/test_task1_runner.py'
       - 'tests/test_task1_summary.py'
       - 'scripts/make_kaggle_kernel.py'
@@ -21,7 +22,7 @@ jobs:
         with:
           python-version: '3.11'
       - name: Compile Task 1 code and Kaggle generator
-        run: python -m py_compile task1/run.py task1/protocol.py task1/summarize.py task1/figures.py scripts/make_kaggle_kernel.py scripts/audit_staff.py scripts/archive_to_hf.py scripts/collect_task1_results.py scripts/fetch_baseline_lock.py
+        run: python -m py_compile task1/run.py task1/literature_alloc.py task1/protocol.py task1/summarize.py task1/figures.py scripts/make_kaggle_kernel.py scripts/audit_staff.py scripts/archive_to_hf.py scripts/collect_task1_results.py scripts/fetch_baseline_lock.py
       - name: Install CPU PyTorch for numerical protocol tests
         run: |
           python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
@@ -34,7 +35,7 @@ jobs:
           python - <<'PY'
           import json, pathlib, tempfile, subprocess, sys, ast
           experiments=['dataset-check','baseline','mag25','mag50','mag75',
-                       'wanda25','wanda50','wanda75','adaptive50','adaptive75',
+                       'wanda25','wanda50','wanda75','adaptive50','adaptive75','owl50','owl75','alpha50','alpha75',
                        'structured50','int8','int4','int3','awq8','awq4','awq3',
                        'mixed4','mixed3']
           for name in experiments:
