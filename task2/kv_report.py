@@ -135,6 +135,52 @@ def main():
         lines.append(f'| {x["batch"]} | {x["context_tokens"]} | {x["layout"]} | {x["bits"]} | {x["encode"]["median_ms"]:.3f} | {x["decode"]["median_ms"]:.3f} | {x["decode_step_including_unpack"]["median_ms"]:.3f} | {x["fp16_matched_shape_decode_step"]["median_ms"]:.3f} | {x["actual_serialized_bytes"]} |')
     lines+=['','**Interpretation:** Packed serialized bytes are not live allocated GPU memory: regular SDPA requires an unpacked working cache, and reconstruction/selection creates additional GPU tensors. FP16 full prefill cost is shared across policies, so smaller post-prefill cache storage does not reduce peak prefill allocation.','',
        'All question-aware scores come from Qwen SDPA-compatible rotary query/key projections, not from the staff answer or evidence coordinates.']
+    aligned=[]
+    # One deterministic fixed case from each length × evidence-position cell.
+    # The masks use gold positions only for retrospective visualization.
+    for length in (2048,4096):
+        for position in ('start','middle','end'):
+            candidates=[pid for pid in cases if (
+              paired[pid]['fp16_full']['target_tokens']==length and
+              paired[pid]['fp16_full']['position']==position and
+              paired[pid]['fp16_full']['distractors']==0)]
+            pid=sorted(candidates)[0]
+            ref=paired[pid]['fp16_full']
+            e=set(ref.get('evidence_token_indices',[]))
+            L=ref['tokenization']['context_tokens']
+            panels={}
+            for method in POLICIES:
+                row=paired[pid][method]
+                selected=(set(range(L)) if method=='fp16_full'
+                          else set(row['selected_fp16_indices']))
+                bins=[]
+                for b in range(64):
+                    lo=b*L//64;hi=(b+1)*L//64
+                    has_e=any(lo<=x<hi for x in e)
+                    has_s=any(lo<=x<hi for x in selected)
+                    bins.append('*' if has_e and has_s else
+                                'E' if has_e else '#' if has_s else '.')
+                panels[method]={'correct':bool(row['exact_match']),
+                     'prediction':row['prediction'],'raw_response':row['raw_response'],
+                     'fp16_selected_positions':len(selected),
+                     'selected_positions':sorted(selected) if method!='fp16_full' else [],
+                     'selection_mask_64_buckets':''.join(bins)}
+            aligned.append({'case_id':pid,'context_tokens':L,
+                'target_tokens':length,'position':position,
+                'gold_code':ref['correct_code'],
+                'gold_evidence_token_indices':sorted(e),
+                'gold_evidence_char_span':ref.get('gold_evidence_char_span'),
+                'gold_evidence_text':ref.get('gold_evidence_text'),
+                'policies':panels})
+    results['aligned_examples']=aligned
+    lines+=['','## Fixed aligned output and evidence-mask diagnostics','',
+      'Mask alphabet: `E` = evidence with no FP16 retention, `#` = FP16 retained, `*` = overlap, `.` = neither. A quantized cache still stores `E` at low precision. 64 buckets summarize the original token axis.','']
+    for ex in aligned:
+        lines+=['',f'### {ex["case_id"]} — {ex["target_tokens"]} nominal tokens, {ex["position"]}',
+          f'Gold: {ex["gold_code"]}; evidence token indices: {ex["gold_evidence_token_indices"]}']
+        for method,panel in ex['policies'].items():
+            lines.append(f'- {method}: extracted={panel["prediction"]}; exact={panel["correct"]}; FP16={panel["fp16_selected_positions"]}')
+            lines.append('  `'+panel['selection_mask_64_buckets']+'`')
     (args.out/'task2c_summary.json').write_text(json.dumps(results,indent=2)+'\n')
     (args.out/'task2c_summary.md').write_text('\n'.join(lines)+'\n')
     print('Verified 180/180 cases, 1080 policy observations and 12 systems conditions')
