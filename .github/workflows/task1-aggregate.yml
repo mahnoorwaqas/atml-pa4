@@ -1,5 +1,9 @@
 name: Aggregate Task 1 evidence
 on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/task1-aggregate.yml'
   workflow_run:
     workflows: ["Task 1 full Kaggle matrix", "Task 1 P3 literature comparison", "Task 1 AlphaPruning 75% bounded-budget repair"]
     types: [completed]
@@ -8,7 +12,7 @@ permissions:
   contents: read
 jobs:
   aggregate:
-    if: ${{ github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     env:
