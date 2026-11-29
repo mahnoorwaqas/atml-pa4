@@ -1,0 +1,48 @@
+name: Inspect frozen Task 2C retrieval format and Qwen cache interface
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/task2-c-inspect.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: |
+          git clone --depth 1 https://github.com/AbDu11aHHH/atml-pa4-datasets.git staff
+          python -m pip install "transformers==4.57.1" torch
+      - name: Inspect retrieval suffix boundaries and immutable factor grid
+        run: |
+          python - <<'PY'
+          import gzip,json,collections,re
+          p='staff/data/kv_retrieval/kv_retrieval_cases.jsonl.gz'
+          with gzip.open(p,'rt') as f: rows=[json.loads(line) for line in f]
+          print('CASE COUNT',len(rows))
+          print('FIELDS',list(rows[0]))
+          for idx in (0,10,30,90,179):
+            x=rows[idx];s=x['user_text']
+            print('SAMPLE',idx,'meta',{k:v for k,v in x.items() if k not in ('user_text','code','evidence_text')})
+            print('SUFFIX',repr(s[-450:]))
+            print('QUESTION MARKERS',[(p,s.lower().rfind(p)) for p in ('question:','what is','what was','please','answer:','query:')])
+          print('POSITION COUNTS',collections.Counter(str(r.get('position')) for r in rows))
+          PY
+      - name: Inspect DynamicCache programmatic API
+        run: |
+          python - <<'PY'
+          import inspect,transformers
+          from transformers.cache_utils import DynamicCache
+          print('TRANSFORMERS',transformers.__version__)
+          print('DYNAMIC CACHE INIT',inspect.signature(DynamicCache))
+          print('DYNAMIC CACHE UPDATE',inspect.signature(DynamicCache.update))
+          print('DYNAMIC CACHE CROP',hasattr(DynamicCache,'crop'))
+          c=DynamicCache()
+          print('CACHE LAYERS',type(c.layers),len(c.layers))
+          print('DYNAMIC METHODS',[x for x in dir(c) if x in ('get_seq_length','update','crop','to_legacy_cache','key_cache','value_cache')])
+          print('LAYER STORAGE',[(x,type(getattr(c.layers[0],x)).__name__) for x in ('keys','values') if c.layers] )
+          PY
