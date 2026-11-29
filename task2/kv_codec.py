@@ -79,7 +79,7 @@ def _unpack_tensor(item,n,d,axis):
         return x.reshape(b,h,d,n).permute(0,1,3,2).contiguous()
     return x.reshape(b,h,n,d)
 
-def encode_layers(frozen,layout='channel_key',bits=4,fp_selected=()):
+def encode_layers(frozen,layout='channel_key',bits=4,fp_selected=(),measure_errors=True):
     """Return an actually packed, self-contained GPU cache representation.
 
     Cache input: list of (rotary-encoded keys,values) shaped [1,H,L,D].
@@ -104,12 +104,13 @@ def encode_layers(frozen,layout='channel_key',bits=4,fp_selected=()):
         count+=bytes_of(fk)+bytes_of(fv)
         if qn:
             count+=packed_bytes(kp)+packed_bytes(vp)
-            krec=_unpack_tensor(kp,qn,d,'time' if layout=='channel_key' else 'channel')
-            vrec=_unpack_tensor(vp,qn,d,'channel')
-            errors['K_l2']+=float((qk.float()-krec.float()).square().sum())
-            errors['V_l2']+=float((qv.float()-vrec.float()).square().sum())
-            errors['K_abs_max']=max(errors['K_abs_max'],float((qk.float()-krec.float()).abs().max()))
-            errors['V_abs_max']=max(errors['V_abs_max'],float((qv.float()-vrec.float()).abs().max()))
+            if measure_errors:
+                krec=_unpack_tensor(kp,qn,d,'time' if layout=='channel_key' else 'channel')
+                vrec=_unpack_tensor(vp,qn,d,'channel')
+                errors['K_l2']+=float((qk.float()-krec.float()).square().sum())
+                errors['V_l2']+=float((qv.float()-vrec.float()).square().sum())
+                errors['K_abs_max']=max(errors['K_abs_max'],float((qk.float()-krec.float()).abs().max()))
+                errors['V_abs_max']=max(errors['V_abs_max'],float((qv.float()-vrec.float()).abs().max()))
     # Sparse/hybrid index metadata stored once across all heads/layers.
     # Uniform layouts infer the residual indices from the original length.
     if fp_selected:
