@@ -43,7 +43,7 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('--staff',type=pathlib.Path,required=True)
     p.add_argument('--out',type=pathlib.Path,required=True)
-    p.add_argument('--architecture',choices=['dense','local','linear','mixed_dilated','intervention'],required=True)
+    p.add_argument('--architecture',choices=['dense','local','linear','mixed_dilated','intervention','selective'],required=True)
     p.add_argument('--k',type=int,choices=[4,8,16],required=True)
     p.add_argument('--regime',choices=['near','mixed'],required=True)
     p.add_argument('--seed',type=int,choices=SEEDS,required=True)
@@ -59,6 +59,10 @@ def main():
     arch='linear' if a.architecture=='intervention' else a.architecture
     model=MQARModel(arch).to(device)
     params=model.parameters_count()
+    if a.architecture=='selective':
+        reference=MQARModel('linear').parameters_count()
+        if abs(params-reference)/reference>.05:raise RuntimeError('B3 parameter budget exceeded')
+        print('SELECTIVE_B3_PARAMETER_BUDGET',params,reference,(params/reference-1),flush=True)
     train_count=0 if a.eval_only else (3 if a.smoke else 4500)
     configs={'architecture':a.architecture,'underlying_architecture':arch,'K':a.k,
        'regime':a.regime,'seed':a.seed,'updates':train_count,'batch':32,
@@ -68,9 +72,13 @@ def main():
            'predeclared linear-ELU curriculum: near first 1500 steps, '
            'mixed from 1501 to 4500; no extra persistent state'
            if a.architecture=='intervention' else None),
+       'persistent_state_per_layer_bytes':(4*(32*32+32)*4 if arch in ('linear','selective') else None),
+       'recurrent_state_dimensions':('4 heads x (32x32 KV + 32 normalization)' if arch in ('linear','selective') else None),
+       'development_selection_rule':('Predeclared final 4500-step checkpoint; development evaluation only, no early stopping or hyperparameter selection.' if a.architecture=='selective' else None),
        'prediction_before_test':(
            'Curriculum may improve near retrieval early, but far retrieval may remain poor '
-           'because ELU state capacity is unchanged.' if a.architecture=='intervention' else None)}
+           'because ELU state capacity is unchanged.' if a.architecture=='intervention' else
+           'Input-dependent per-head selective writes may reduce filler interference and improve K=16 mixed and far recall over identical ungated ELU+1 linear attention, but the state capacity remains unchanged.' if a.architecture=='selective' else None)}
     (a.out/'config.json').write_text(json.dumps(configs,indent=2)+'\n')
     if a.checkpoint:
         data=torch.load(a.checkpoint,map_location=device,weights_only=True)
