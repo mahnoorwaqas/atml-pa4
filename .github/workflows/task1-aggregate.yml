@@ -1,7 +1,7 @@
 name: Aggregate Task 1 evidence
 on:
   workflow_run:
-    workflows: ["Task 1 full Kaggle matrix", "Task 1 P3 literature comparison"]
+    workflows: ["Task 1 full Kaggle matrix", "Task 1 P3 literature comparison", "Task 1 AlphaPruning 75% bounded-budget repair"]
     types: [completed]
   workflow_dispatch:
 permissions:
