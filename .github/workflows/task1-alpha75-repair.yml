@@ -1,0 +1,106 @@
+name: Task 1 AlphaPruning 75% bounded-budget repair
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/task1-alpha75-repair.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  task1:
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        experiment:
+          - alpha75
+    env:
+      BASELINE_RUN_ID: '45352560465'
+      BASELINE_ATTEMPT: '1'
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      KAGGLE_USERNAME: mahnoorwaqas21
+      EXPERIMENT: ${{ matrix.experiment }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Validate credentials and scripts
+        shell: bash
+        run: |
+          test -n "$KAGGLE_API_TOKEN" || { echo 'Missing Kaggle token'; exit 1; }
+          python -m py_compile task1/run.py task1/literature_alloc.py scripts/make_kaggle_kernel.py task1/summarize.py
+      - name: Install Kaggle CLI
+        run: python -m pip install kaggle six
+      - name: Reuse baseline's immutable public dataset and model revisions
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python -m pip install "huggingface_hub==0.36.2"
+          python scripts/fetch_baseline_lock.py \
+            --run-id "$BASELINE_RUN_ID" \
+            --attempt "$BASELINE_ATTEMPT" \
+            --output source_revisions.json
+      - name: Make private GPU notebook
+        shell: bash
+        run: |
+          python scripts/make_kaggle_kernel.py \
+            --owner "$KAGGLE_USERNAME" \
+            --run-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" \
+            --experiment "$EXPERIMENT" --sha "$GITHUB_SHA" \
+            --source-lock source_revisions.json \
+            --output kaggle_submission
+      - name: Submit condition
+        run: kaggle kernels push -p kaggle_submission
+      - name: Poll condition
+        shell: bash
+        run: |
+          set -euo pipefail
+          kernel="$KAGGLE_USERNAME/atml-pa4-${EXPERIMENT}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "Kaggle kernel: https://www.kaggle.com/code/$kernel"
+          for ((i=0; i<325; i++)); do
+            status="$(kaggle kernels status "$kernel" 2>&1 || true)"
+            echo "${EXPERIMENT}: $status"
+            u="${status^^}"
+            if [[ "$u" == *"PERMISSION"* || "$u" == *"CANNOT ACCESS KERNEL"* || "$u" == *"NOT FOUND"* || "$u" == *"404"* ]]; then
+              echo "Kaggle status inaccessible. Aborting polling." >&2
+              exit 1
+            fi
+            if [[ "$u" == *COMPLETE* ]]; then exit 0; fi
+            if [[ "$u" == *ERROR* || "$u" == *FAILED* || "$u" == *CANCEL* ]]; then exit 1; fi
+            sleep 60
+          done
+          echo "Timed out; investigate the private Kaggle notebook." >&2
+          exit 1
+      - name: Retrieve outputs
+        if: always()
+        continue-on-error: true
+        shell: bash
+        run: |
+          mkdir -p kaggle_results
+          kaggle kernels output "$KAGGLE_USERNAME/atml-pa4-${EXPERIMENT}-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -p kaggle_results || true
+      - name: Archive completed results privately on Hugging Face
+        if: success()
+        env:
+          HF_TOKEN: ${{ secrets.HF_TOKEN }}
+        run: |
+          python -m pip install "huggingface_hub==0.36.2"
+          python scripts/archive_to_hf.py \
+            --download-dir kaggle_results \
+            --experiment "$EXPERIMENT" \
+            --run-id "$GITHUB_RUN_ID" \
+            --run-attempt "$GITHUB_RUN_ATTEMPT" \
+            --github-sha "$GITHUB_SHA"
+      - name: Archive condition
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task1-alpha75-repair-${{ matrix.experiment }}-${{ github.run_id }}
+          path: |
+            kaggle_results/
+            kaggle_submission/kernel-metadata.json
+          if-no-files-found: warn
+          retention-days: 30
