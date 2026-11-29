@@ -274,7 +274,9 @@ def run_case(model,tok,row,revision,max_new_tokens):
     with torch.inference_mode():
         full_logits=model(input_ids=full,use_cache=False).logits[0,-1].float()
     fp16_direct_secs=timestamp()-start
+    scoring_start=timestamp()
     importance,ref_suffix_logits=q_importance(model,suffix,L,frozen)
+    scoring_seconds=timestamp()-scoring_start
     maxlogitdiff=float((full_logits-ref_suffix_logits).abs().max())
     if not math.isfinite(maxlogitdiff) or maxlogitdiff>.15:
         raise RuntimeError('C1 full-forward/split-prefill mismatch: '+
@@ -303,7 +305,8 @@ def run_case(model,tok,row,revision,max_new_tokens):
             raise RuntimeError('Physical INT4 baseline differs from reference budget')
         # Count evidence only after selecting. Never supply this mask to scores.
         selected=set(meta['selected_fp16_positions'])
-        evidence_fraction=len(selected&evidence_set)/len(evidence_set) if selected else None
+        evidence_fraction=(1.0 if policy=='fp16_full' else
+                           len(selected&evidence_set)/len(evidence_set) if selected else None)
         prediction=rollout(model,tok,pkg,suffix,L,max_new_tokens,tok.eos_token_id)
         answer_loss=answer_nll(model,pkg,suffix,L,answer_tokens)
         logits=prediction.pop('post_question_logits')
@@ -323,6 +326,8 @@ def run_case(model,tok,row,revision,max_new_tokens):
             'context_prefill_seconds':context_prefill_sec,
             'reference_direct_full_seconds':fp16_direct_secs,
             'selection_packing_seconds':pack_elapsed,
+            'importance_scoring_seconds':(scoring_seconds if policy in
+                       ('fp16_question','hybrid_fp16_int2') else 0.),
             'serialized_context_bytes':pkg['actual_bytes'],
             'matched_int4_reference_bytes':reference_budget,
             'fp16_original_context_bytes':full_bytes(L,nlayers,Hkv,d),
