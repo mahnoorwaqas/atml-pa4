@@ -1,0 +1,128 @@
+name: Task 2C physical KV codec and Qwen GPU smoke
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/task2-c-smoke.yml]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - name: Compile all C1-C5 source and check protocol constants
+        run: |
+          python -m py_compile task2/kv_codec.py task2/kv_eval.py task2/kv_systems.py scripts/make_task2c_kernel.py
+          python - <<'PY'
+          import ast,pathlib
+          src=pathlib.Path('task2/kv_eval.py').read_text()
+          a=ast.parse(src)
+          assignments={t.id:node.value for node in a.body if isinstance(node,ast.Assign) for t in node.targets if isinstance(t,ast.Name)}
+          policies=ast.literal_eval(assignments['POLICIES'])
+          assert len(policies)==6 and len(set(policies))==6
+          assert 'QUESTION_BEGIN' in src and 'evidence_char_start' in src
+          print('Six policy implementations and staff question/evidence span accounting present')
+          PY
+  smoke:
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 300
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        mode: [systems,eval]
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+      OWNER: mahnoorwaqas21
+      MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install kaggle six "huggingface_hub==0.36.2"
+      - name: Lock Qwen 1.5B source model revision
+        run: |
+          python scripts/fetch_baseline_lock.py --run-id 45352560465 \
+            --attempt 1 --output source_revisions.json
+      - name: Prepare pinned private Kaggle notebook
+        run: |
+          python scripts/make_task2c_kernel.py --owner "$OWNER" --sha "$GITHUB_SHA" \
+            --run-id "${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" --source-lock source_revisions.json \
+            --mode "$MODE" --start 0 --count 2 --smoke --output submission
+          python - <<'PY'
+          import ast,json
+          nb=json.load(open('submission/kernel.ipynb'))
+          ast.parse(''.join(nb['cells'][0]['source']))
+          meta=json.load(open('submission/kernel-metadata.json'))
+          assert meta['is_private'] and meta['enable_gpu']
+          print('Task2C pinned notebook:',meta['id'])
+          PY
+      - name: Submit GPU smoke notebook
+        run: kaggle kernels push -p submission
+      - name: Wait for actual Qwen KV smoke or systems smoke execution
+        shell: bash
+        run: |
+          set -euo pipefail
+          kernel="$OWNER/atml-t2c-$MODE-0-sm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          echo "Task 2C smoke URL: https://www.kaggle.com/code/$kernel"
+          for ((i=0;i<280;i++));do
+            state="$(kaggle kernels status "$kernel" 2>&1 || true)"
+            echo "$state"
+            upper="${state^^}"
+            if [[ "$upper" == *"COMPLETE"* ]];then exit 0;fi
+            if [[ "$upper" == *"ERROR"* || "$upper" == *"CANCEL"* || "$upper" == *"FAILED"* || "$upper" == *"NOT FOUND"* || "$upper" == *"PERMISSION"* ]];then exit 1;fi
+            sleep 60
+          done
+          exit 1
+      - name: Retrieve smoke results and error traces
+        if: always()
+        continue-on-error: true
+        run: |
+          mkdir -p retrieved
+          kaggle kernels output "$OWNER/atml-t2c-$MODE-0-sm-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}" -p retrieved || true
+      - name: Require real outputs and archive safe private evidence
+        if: success()
+        run: |
+          python - <<'PY'
+          import json,os,pathlib
+          from huggingface_hub import HfApi
+          mode=os.environ['MODE']
+          folder=pathlib.Path('retrieved/task2c_results')/('systems' if mode=='systems' else 'retrieval')
+          c=json.loads((folder/'completed.json').read_text())
+          assert c['finished'] and c['smoke']
+          if mode=='systems':
+            assert c['conditions']==3
+            assert (folder/'cache_systems.jsonl').exists()
+          else:
+            assert c['cases']==2 and c['observations']==12
+            rows=[json.loads(s) for s in (folder/'observations.jsonl').read_text().splitlines()]
+            assert len(rows)==12 and len({x['method'] for x in rows})==6
+            assert {x['target_tokens'] for x in rows}=={2048,4096}
+            for x in rows:
+                if x['method']!='fp16_full':
+                    assert x['serialized_context_bytes']<=x['matched_int4_reference_bytes']
+          api=HfApi(token=os.environ['HF_TOKEN'])
+          repo='mahnoorwaqas/atml-pa4-results'
+          assert api.repo_info(repo,repo_type='dataset').private
+          api.upload_folder(repo_id=repo,repo_type='dataset',
+             folder_path=str(folder),path_in_repo='task2/kv_cache/smoke/'+mode)
+          print('TASK 2C',mode,'SMOKE VALIDATED AND ARCHIVED')
+          PY
+      - name: Keep trace and protocol artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task2c-smoke-${{ matrix.mode }}-${{ github.run_id }}
+          path: |
+            submission/kernel-metadata.json
+            retrieved/task2c_results/run_manifest.json
+            retrieved/task2c_results/*/completed.json
+            retrieved/*.log
+          if-no-files-found: warn
+          retention-days: 30
