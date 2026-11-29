@@ -15,6 +15,8 @@ conditions={"baseline":("baseline",0,0),"mag25":("magnitude",.25,0),
 "mag50":("magnitude",.5,0),"mag75":("magnitude",.75,0),
 "wanda25":("wanda",.25,0),"wanda50":("wanda",.5,0),"wanda75":("wanda",.75,0),
 "adaptive50":("nonuniform",.5,0),"adaptive75":("nonuniform",.75,0),
+"owl50":("owl",.5,0),"owl75":("owl",.75,0),
+"alpha50":("alpha",.5,0),"alpha75":("alpha",.75,0),
 "structured50":("structured",.5,0),
 "int8":("ptq",0,8),"int4":("ptq",0,4),"int3":("ptq",0,3),
 "awq8":("awq",0,8),"awq4":("awq",0,4),"awq3":("awq",0,3),
@@ -67,7 +69,7 @@ try:
               '--method',method]
         if sparsity:args.extend(['--sparsity',str(sparsity)])
         if bits:args.extend(['--bits',str(bits)])
-        if cfg['experiment'] not in ('baseline','mag50','wanda50','adaptive50','int4','int3','awq4','awq3','mixed4','mixed3'):
+        if cfg['experiment'] not in ('baseline','mag50','wanda50','adaptive50','owl50','owl75','alpha50','alpha75','int4','int3','awq4','awq3','mixed4','mixed3'):
             args.append('--diagnostic-only')
         run(args,project)
     status['result']='success'
