@@ -42,7 +42,11 @@ def template_split(tokenizer,row):
     if official!=ids:raise RuntimeError('Chat template tokenization/offset mismatch')
     # Preserve only tokens whose original character interval ends before question.
     # A tokenizer boundary-crossing token is placed in the suffix, never split.
-    context_len=sum(1 for start,end in ranges if end<=question_start)
+    # Find the first token crossing/starting the question boundary; special
+    # chat tokens can have (0,0) offsets even AFTER the question.
+    context_len=next((i for i,(start,end) in enumerate(ranges)
+                      if end>question_start),None)
+    if context_len is None:raise RuntimeError('Question marker has no encoded tokens')
     if context_len<512 or len(ids)-context_len>128:
         raise RuntimeError('Unexpected question boundary/token count '+row['id']+
              f' context={context_len},suffix={len(ids)-context_len}')
