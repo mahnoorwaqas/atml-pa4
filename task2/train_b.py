@@ -71,7 +71,8 @@ def main():
        'torch':torch.__version__,'intervention':(
            'predeclared linear-ELU curriculum: near first 1500 steps, '
            'mixed from 1501 to 4500; no extra persistent state'
-           if a.architecture=='intervention' else None),
+           if a.architecture=='intervention' else
+           'Selectively gate each ELU+1 linear attention memory write using a learned per-head sigmoid, with unchanged recurrent state shape and mixed-regime 4500-step training.' if a.architecture=='selective' else None),
        'persistent_state_per_layer_bytes':(4*(32*32+32)*4 if arch in ('linear','selective') else None),
        'recurrent_state_dimensions':('4 heads x (32x32 KV + 32 normalization)' if arch in ('linear','selective') else None),
        'development_selection_rule':('Predeclared final 4500-step checkpoint; development evaluation only, no early stopping or hyperparameter selection.' if a.architecture=='selective' else None),
