@@ -14,7 +14,7 @@ p.add_argument('--smoke',action='store_true')
 a=p.parse_args()
 assert re.fullmatch('[0-9a-f]{40}',a.sha)
 assert re.fullmatch('[a-z0-9-]+',a.owner)
-short_arch={'mixed_dilated':'dil','intervention':'curr'}.get(a.architecture,a.architecture)
+short_arch={'mixed_dilated':'dil','intervention':'curr','selective':'sel'}.get(a.architecture,a.architecture)
 slug=(f'atml-t2-{a.part}-{short_arch}-{a.k}-{a.regime}-{a.seed}-'
       f'{"s" if a.smoke else "f"}-{a.run_id}')
 if len(slug)>50:raise ValueError(slug)
