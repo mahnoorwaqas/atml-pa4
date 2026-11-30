@@ -1,0 +1,90 @@
+name: Task 2A SDPA actual kernel dispatch diagnostic
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [.github/workflows/task2a-sdpa-dispatch.yml]
+permissions:
+  contents: read
+jobs:
+  profile:
+    runs-on: ubuntu-latest
+    timeout-minutes: 115
+    env:
+      KAGGLE_API_TOKEN: ${{ secrets.KAGGLE_API_TOKEN }}
+      OWNER: mahnoorwaqas21
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.11'}
+      - run: python -m pip install kaggle six
+      - name: Create minimal profiler Kaggle GPU notebook
+        run: |
+          python - <<'PY'
+          import json,os,pathlib
+          dest=pathlib.Path('submission');dest.mkdir(exist_ok=True)
+          slug=f"atml-t2a-dispatch-{os.environ['GITHUB_RUN_ID']}"
+          code=r"""
+          import json,torch,torch.nn.functional as F
+          from torch.profiler import profile,ProfilerActivity
+          from pathlib import Path
+          out=Path('/kaggle/working/task2a_dispatch');out.mkdir(exist_ok=True)
+          rows=[]
+          machine={'gpu':torch.cuda.get_device_name(0),'torch':torch.__version__,'cuda':torch.version.cuda}
+          print('ENV',machine,flush=True)
+          for dtype in (torch.float16,torch.float32):
+              for L in (256,512,1024,2048,4096,8192):
+                  rec={'dtype':str(dtype),'length':L}
+                  try:
+                      q=torch.randn(2,4,L,64,device='cuda',dtype=dtype)
+                      k=torch.randn_like(q);v=torch.randn_like(q)
+                      for _ in range(3):F.scaled_dot_product_attention(q,k,v,is_causal=True,dropout_p=0.)
+                      torch.cuda.synchronize()
+                      with profile(activities=[ProfilerActivity.CPU,ProfilerActivity.CUDA]) as p:
+                          y=F.scaled_dot_product_attention(q,k,v,is_causal=True,dropout_p=0.)
+                          torch.cuda.synchronize()
+                      events=[e.key for e in p.key_averages() if '_scaled_dot_product_' in e.key]
+                      rec['operations']=events
+                      rec['actual_backend']=next((name for name,pattern in [
+                          ('flash','_scaled_dot_product_flash_attention'),
+                          ('efficient','_scaled_dot_product_efficient_attention'),
+                          ('cudnn','_scaled_dot_product_cudnn_attention'),
+                          ('math','_scaled_dot_product_attention_math')] if any(pattern in e for e in events)), 'unresolved')
+                      rec['status']='complete'
+                      del q,k,v,y
+                  except (RuntimeError,torch.cuda.OutOfMemoryError) as exc:
+                      rec['status']='unsupported_or_oom';rec['error']=str(exc)[:400];torch.cuda.empty_cache()
+                  rows.append(rec)
+                  print('DISPATCH',json.dumps(rec),flush=True)
+          (out/'dispatch.json').write_text(json.dumps({'environment':machine,'rows':rows},indent=2))
+          """
+          cell={'cell_type':'code','execution_count':None,'metadata':{},'outputs':[],'source':code.splitlines(keepends=True)}
+          notebook={'cells':[cell],'metadata':{'kernelspec':{'name':'python3','display_name':'Python 3','language':'python'}},'nbformat':4,'nbformat_minor':5}
+          metadata={'id':os.environ['OWNER']+'/'+slug,'title':slug,'code_file':'kernel.ipynb','language':'python','kernel_type':'notebook','is_private':True,'enable_gpu':True,'enable_internet':True,'dataset_sources':[],'competition_sources':[],'kernel_sources':[]}
+          (dest/'kernel.ipynb').write_text(json.dumps(notebook))
+          (dest/'kernel-metadata.json').write_text(json.dumps(metadata,indent=2))
+          print(metadata['id'])
+          PY
+      - run: kaggle kernels push -p submission
+      - name: Poll Kaggle and retrieve evidence
+        shell: bash
+        run: |
+          set -euo pipefail
+          kernel="$OWNER/atml-t2a-dispatch-$GITHUB_RUN_ID"
+          for ((i=0;i<100;i++)); do
+            state="$(kaggle kernels status "$kernel" 2>&1 || true)"
+            echo "$state"
+            upper="${state^^}"
+            if [[ "$upper" == *"COMPLETE"* ]]; then break; fi
+            if [[ "$upper" == *"ERROR"* || "$upper" == *"CANCEL"* || "$upper" == *"FAILED"* ]]; then exit 1; fi
+            sleep 60
+          done
+          mkdir -p retrieved
+          kaggle kernels output "$kernel" -p retrieved
+          test -f retrieved/task2a_dispatch/dispatch.json
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: task2a-actual-dispatch
+          path: retrieved/task2a_dispatch/dispatch.json
+          retention-days: 30
