@@ -1,0 +1,61 @@
+name: Export Task 2 and Task 3 evidence for report
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - .github/workflows/export-pa4-evidence.yml
+permissions:
+  contents: read
+jobs:
+  export:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      HF_TOKEN: ${{ secrets.HF_TOKEN }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: python -m pip install "huggingface_hub==0.36.2"
+      - name: Collect Task 2 and Task 3 quantitative evidence (no checkpoints)
+        run: |
+          python - <<'PY'
+          import json,os, pathlib, shutil
+          from huggingface_hub import HfApi,hf_hub_download
+          token=os.environ.get('HF_TOKEN')
+          if not token:
+              raise RuntimeError('HF_TOKEN secret missing')
+          repo='mahnoorwaqas/atml-pa4-results'
+          api=HfApi(token=token)
+          all_files=api.list_repo_files(repo_id=repo,repo_type='dataset')
+          prefixes=('task2/','task3/')
+          extensions=('.json','.jsonl','.jsonl.gz','.csv','.csv.gz','.tsv','.md','.txt','.yaml','.yml','.parquet','.npz')
+          chosen=[f for f in all_files if f.startswith(prefixes) and f.lower().endswith(extensions)]
+          if not chosen:
+              raise RuntimeError('No Task 2/Task 3 evidence files found')
+          root=pathlib.Path('pa4_evidence')
+          saved=[];failed=[]
+          for index,f in enumerate(chosen,1):
+              try:
+                  source=pathlib.Path(hf_hub_download(repo_id=repo,repo_type='dataset',filename=f,token=token))
+                  target=root/f; target.parent.mkdir(parents=True,exist_ok=True)
+                  shutil.copy2(source,target)
+                  saved.append({'path':f,'bytes':target.stat().st_size})
+              except Exception as e:
+                  failed.append({'path':f,'error':str(e)[:180]})
+          root.mkdir(exist_ok=True)
+          (root/'manifest.json').write_text(json.dumps({'files':saved,'failed':failed},indent=2))
+          print('Total candidates:',len(chosen),'saved:',len(saved),'failed:',len(failed))
+          if not any(x['path'].startswith('task2/') for x in saved):
+              raise RuntimeError('No Task 2 results were downloaded')
+          if not any(x['path'].startswith('task3/') for x in saved):
+              print('Warning: No Task 3 files were downloaded')
+          PY
+      - name: Upload private report evidence as GitHub artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: pa4-task2-task3-evidence
+          path: pa4_evidence/
+          retention-days: 30
+          if-no-files-found: error
