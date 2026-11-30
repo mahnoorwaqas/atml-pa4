@@ -21,10 +21,10 @@ jobs:
       - name: Create minimal profiler Kaggle GPU notebook
         run: |
           python - <<'PY'
-          import json,os,pathlib
+          import json,os,pathlib,textwrap
           dest=pathlib.Path('submission');dest.mkdir(exist_ok=True)
           slug=f"atml-t2a-dispatch-{os.environ['GITHUB_RUN_ID']}"
-          code=r"""
+          code=textwrap.dedent(r"""
           import json,torch,torch.nn.functional as F
           from torch.profiler import profile,ProfilerActivity
           from pathlib import Path
@@ -57,7 +57,7 @@ jobs:
                   rows.append(rec)
                   print('DISPATCH',json.dumps(rec),flush=True)
           (out/'dispatch.json').write_text(json.dumps({'environment':machine,'rows':rows},indent=2))
-          """
+          """)
           cell={'cell_type':'code','execution_count':None,'metadata':{},'outputs':[],'source':code.splitlines(keepends=True)}
           notebook={'cells':[cell],'metadata':{'kernelspec':{'name':'python3','display_name':'Python 3','language':'python'}},'nbformat':4,'nbformat_minor':5}
           metadata={'id':os.environ['OWNER']+'/'+slug,'title':slug,'code_file':'kernel.ipynb','language':'python','kernel_type':'notebook','is_private':True,'enable_gpu':True,'enable_internet':True,'dataset_sources':[],'competition_sources':[],'kernel_sources':[]}
